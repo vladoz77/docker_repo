@@ -1,44 +1,16 @@
 services:
-  step-ca:
-    image: smallstep/step-ca:${STEPCA_VERSION:-latest}
-    container_name: ${STEPCA_CONTAINER_NAME:-step-ca}
-    restart: unless-stopped
-    environment:
-      DOCKER_STEPCA_INIT_NAME: ${STEPCA_NAME}
-      DOCKER_STEPCA_INIT_DNS_NAMES: ${STEPCA_HOST},localhost,step-ca
-      DOCKER_STEPCA_INIT_ACME: "true"
-    volumes:
-      - step:/home/step
-    healthcheck:
-      test: ["CMD", "step", "ca", "health",
-             "--ca-url", "https://localhost:9000",
-             "--root", "/home/step/certs/root_ca.crt"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 20s
-    networks:
-      proxy:
-        ipv4_address: ${STEPCA_STATIC_IP}
-        aliases:
-          - ${STEPCA_HOST}
-    labels:
-      - "traefik.enable=true"
-      - "traefik.docker.network=${DOCKER_NETWORK:-proxy}"
-      - "traefik.tcp.routers.stepca.rule=HostSNI(`${STEPCA_HOST}`)"
-      - "traefik.tcp.routers.stepca.entrypoints=websecure"
-      - "traefik.tcp.routers.stepca.tls.passthrough=true"
-      - "traefik.tcp.services.stepca.loadbalancer.server.port=9000"
-
   traefik:
     image: traefik:${TRAEFIK_VERSION:-latest}
     container_name: ${TRAEFIK_CONTAINER_NAME:-traefik}
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
-    depends_on:
-      step-ca:
-        condition: service_healthy
+    environment:
+      LEGO_CA_CERTIFICATES: /etc/traefik/root_ca.crt
+      RFC2136_NAMESERVER: ${NAMESERVER_ADDRESS}:53
+      RFC2136_TSIG_KEY: acme-update.
+      RFC2136_TSIG_ALGORITHM: hmac-sha256.
+      RFC2136_TSIG_SECRET: ${TSIG_SECRET}
     ports:
       - "${TRAEFIK_BIND_IP:-0.0.0.0}:80:80"
       - "${TRAEFIK_BIND_IP:-0.0.0.0}:443:443"
@@ -47,12 +19,6 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./acme:/acme
       - ./config:/etc/traefik
-      - type: volume
-        source: step
-        target: /etc/ssl/homelab
-        read_only: true
-        volume:
-          subpath: certs
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping"]
       interval: 15s

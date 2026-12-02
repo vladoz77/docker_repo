@@ -1,5 +1,5 @@
 log:
-  level: DEBUG
+  level: INFO
 
 ping: {}
 
@@ -28,12 +28,14 @@ providers:
 certificatesResolvers:
   homelab:
     acme:
-      caServer: https://${STEPCA_HOST}:9000/acme/acme/directory
+      caServer: ${STEPCA_URL}:9000/acme/acme/directory
       caCertificates:
-        - /etc/ssl/homelab/root_ca.crt
+        - /etc/traefik/root_ca.crt
+      certificatesDuration: 720
       storage: /acme/acme.json
-      httpChallenge:
-        entryPoint: web
+      dnsChallenge:
+        provider: rfc2136
+        resolvers: ["${NAMESERVER_ADDRESS}:53"]
 
 metrics:
   prometheus:
