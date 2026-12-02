@@ -1,192 +1,78 @@
-# step-ca в Docker с ACME
+# Step CA в Docker
 
-Этот проект разворачивает `step-ca` в Docker через `docker compose` и настраивает получение сертификатов через ACME.
+Проект запускает `step-ca` в Docker Compose как внутренний центр сертификации (CA) с поддержкой ACME.
 
-## Структура
+## Требования
 
-- `docker-compose.yaml` — сервис `step-ca` на базе образа `smallstep/step-ca`
-- `.env` — переменные окружения для инициализации CA
+- Docker с плагином `docker compose`
+- Внешняя Docker-сеть, указанная в `DOCKER_NETWORK`
+- IP-адрес `10.10.0.254` на Docker-хосте: Compose привязывает порт CA к `10.10.0.254:9000`
 
-## Что делает этот стек
+Контейнеру назначается статический адрес `DOCKER_CONTAINER_IP` в этой Docker-сети. Убедитесь, что адрес относится к подсети сети и свободен. Если IP хоста или порт отличаются, измените привязку в `docker-compose.yaml`.
 
-- `step-ca` стартует в контейнере и слушает порт `9000`
-- Контейнер подключается к внешней Docker-сети `proxy`
-- Внутренний алиас `ca.home.local` используется для доступа к CA из сети прокси
-- ACME включен через `DOCKER_STEPCA_INIT_ACME=true`
+## Настройка
 
-## Переменные окружения
-
-В `.env` установлены ключевые параметры:
-
-- `STEPCA_VERSION` — версия образа `step-ca`
-- `DOCKER_STEPCA_INIT_NAME` — название CA
-- `DOCKER_STEPCA_INIT_DNS_NAMES` — DNS-имена для CA
-- `DOCKER_STEPCA_INIT_REMOTE_MANAGEMENT` — разрешает удаленное управление
-- `DOCKER_STEPCA_INIT_ACME` — включает ACME-совместимый интерфейс
-
-## Быстрый старт
-
-1. Убедитесь, что сеть `proxy` существует и в ней работает ваш обратный прокси (например, `traefik`).
-2. Запустите контейнер:
+Создайте рабочий `.env` на основе примера:
 
 ```bash
-docker compose up -d
+cp .env-example .env
 ```
 
+Перед запуском проверьте значения в `.env`:
 
-## Проверка CA и корневого сертификата
+- `STEPCA_VERSION` — версия образа `smallstep/step-ca`
+- `DOCKER_STEPCA_INIT_NAME` — имя CA
+- `DOCKER_STEPCA_INIT_DNS_NAMES` — список DNS-имён CA через запятую; добавьте имя, по которому клиенты будут обращаться к CA
+- `DOCKER_STEPCA_INIT_REMOTE_MANAGEMENT` — включение удалённого управления
+- `DOCKER_STEPCA_INIT_ACME` — включение ACME
+- `DOCKER_STEPCA_INIT_PASSWORD` — пароль для первоначальной инициализации; задайте собственный надёжный пароль
+- `DOCKER_NETWORK` — имя уже существующей внешней Docker-сети
+- `DOCKER_CONTAINER_NAME` — имя контейнера
+- `DOCKER_CONTAINER_IP` — статический IP контейнера в указанной сети
+- `DOCKER_VOLUME_NAME` — имя тома с данными CA
 
-После запуска можно извлечь корневой сертификат и установить его на хосте.
+Файл `.env` содержит секрет и исключён из Git. Не публикуйте его и не используйте пароль из примера.
+
+## Запуск
+
+Убедитесь, что внешняя сеть существует, затем запустите скрипт из каталога проекта:
 
 ```bash
-docker compose exec step-ca cat certs/root_ca.crt > /tmp/root_ca.crt
+./up.sh
 ```
 
-docker exec step-ca step ca provisioner add acme --type=ACME --admin-name step --admin-password-file /home/step/secrets/password
+Скрипт проверит настройки и сеть, запустит контейнер, дождётся доступности CA и выведет отпечаток корневого сертификата. Сохраните отпечаток: он понадобится для безопасной настройки клиентов.
 
-Если вы используете Fedora/RHEL/CentOS:
+CA доступен по адресу `https://<имя-CA-из-DOCKER_STEPCA_INIT_DNS_NAMES>:9000`. Например, если в DNS настроено имя `ca.int.devhomelab.site`, проверьте:
 
 ```bash
-sudo install -D -m 0644 /tmp/root_ca.crt /etc/pki/ca-trust/source/anchors/root_ca.crt
-sudo update-ca-trust
+curl -k https://ca.int.devhomelab.site:9000/health
 ```
 
-Если вы используете Debian/Ubuntu, добавьте сертификат в системное хранилище соответствующим способом.
+Параметр `-k` нужен только до установки корневого сертификата в доверенное хранилище клиента.
 
-## Проверка доступности сервиса
+## Подключение клиента
 
-Проверьте HTTP/HTTPS доступ к CA:
+На клиентской машине запустите скрипт с URL CA и отпечатком, показанным `up.sh`:
 
 ```bash
-curl -v https://ca.home.local:9000/health
+sudo ./setup-client.sh https://<имя-CA>:9000 <отпечаток-корневого-сертификата>
 ```
 
-## Рекомендуемые команды для управления
+Скрипт устанавливает `step` CLI, выполняет bootstrap с проверкой отпечатка и устанавливает корневой сертификат в системное хранилище. Для этого клиент должен иметь сетевой доступ к CA и DNS-имени из `DOCKER_STEPCA_INIT_DNS_NAMES`.
 
-- `docker compose up -d` — запустить `step-ca`
-- `docker compose down` — остановить
-- `docker compose logs -f` — следить за логами
-- `docker compose exec step-ca bash` — войти в контейнер
-- `docker compose exec step-ca cat certs/root_ca.crt > /tmp/root_ca.crt` — экспорт корневого сертификата
-- `openssl x509 -in /tmp/root_ca.crt -noout -subject -issuer -dates` — проверить сертификат
-- `sudo update-ca-trust` — обновить хранилище доверенных CA (для RPM-систем)
+## Управление
 
-## Пример конфигурации Traefik для ACME
-
-Ниже пример `docker-compose` и динамической конфигурации Traefik, чтобы проксировать `ca.home.local` и получать сертификаты.
-
-Пример статической конфигурации `traefik.yml`:
-
-```yaml
-api:
-  dashboard: false
-
-entryPoints:
-  web:
-    address: ":80"
-    http:
-      redirections:
-        entryPoint:
-          to: websecure
-          scheme: https
-          permanent: true
-  websecure:
-    address: ":443"
-  metrics:
-    address: ":8082"
-
-providers:
-  docker:
-    exposedByDefault: false   
-
-certificatesResolvers:
-  homelab:
-    acme:
-      caServer: https://ca.home.local:9000/acme/acme/directory
-      caCertificates: 
-      - /etc/ssl/homelab/root_ca.crt
-      storage: /acme/acme.json
-      httpChallenge:
-        entryPoint: web
+```bash
+docker compose logs -f
+docker compose ps
+docker compose restart
 ```
 
-Пример `docker-compose` для Traefik с сетью `proxy`:
+Для остановки и удаления контейнера используйте:
 
-```yaml
-services:
-  traefik:
-    image: traefik:latest
-    container_name: traefik
-    restart: unless-stopped
-    security_opt:
-      - no-new-privileges:true
-    ports:
-      - "80:80"
-      - "443:443"
-      - "8082:8082"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /tmp/root_ca.crt://etc/ssl/homelab/root_ca.crt:ro
-      - ./acme:/acme
-      - ./config:/etc/traefik
-    networks:
-      proxy:
-        aliases:
-          - traefik.home.local
-networks:
-  proxy:
-    name: proxy
-    external: true
+```bash
+docker compose down
 ```
 
-## Пример меток для `step-ca` и приложений
-
-Если вы хотите, чтобы Traefik автоматически создавал маршруты, добавьте лейблы в `docker-compose.yaml` или в другие сервисы.
-
-Пример меток для `step-ca`:
-
-```yaml
-services:
-  step-ca:
-    image: smallstep/step-ca:${STEPCA_VERSION}
-    container_name: step-ca
-    ports:
-      - "9000:9000"
-    env_file:
-      - .env
-    volumes:
-      - step:/home/step
-    networks:
-      proxy:
-        aliases:
-          - ca.home.local
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.stepca.rule=Host(`ca.home.local`)"
-      - "traefik.http.routers.stepca.entrypoints=websecure"
-      - "traefik.http.routers.stepca.tls=true"
-      - "traefik.http.routers.stepca.tls.certresolver=le"
-```
-
-Пример меток для приложения, получающего сертификаты через ACME:
-
-```yaml
-services:
-  app:
-    image: your-app-image
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.app.rule=Host(`app.home.local`)"
-      - "traefik.http.routers.app.entrypoints=websecure"
-      - "traefik.http.routers.app.tls=true"
-      - "traefik.http.routers.app.tls.certresolver=le"
-```
-
-Для работы ACME через Traefik важно, чтобы:
-
-- `Host` правило соответствовало DNS имени;
-- `entryPoints` содержал `web`/`websecure`;
-- `certresolver` был указан для HTTPS маршрута.
-
----
-
+**Не запускайте `sudo ./down.sh`, если хотите сохранить данные CA:** этот скрипт удаляет Docker-том с ключами и настройками CA, а также файл корневого сертификата по пути `ROOT_CA_CERT_PATH`. Удаление тома необратимо без резервной копии.

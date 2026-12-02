@@ -4,14 +4,27 @@ services:
     restart: unless-stopped
     container_name: ${DOCKER_CONTAINER_NAME:-step-ca}
     ports:
-      - "9000"
-    env_file:
-      - .env
+      - 10.10.0.254:9000:9000
+    environment:
+      DOCKER_STEPCA_INIT_NAME: ${DOCKER_STEPCA_INIT_NAME}
+      DOCKER_STEPCA_INIT_DNS_NAMES: ${DOCKER_STEPCA_INIT_DNS_NAMES}
+      DOCKER_STEPCA_INIT_REMOTE_MANAGEMENT: ${DOCKER_STEPCA_INIT_REMOTE_MANAGEMENT}
+      DOCKER_STEPCA_INIT_ACME: ${DOCKER_STEPCA_INIT_ACME}
+      DOCKER_STEPCA_INIT_PASSWORD: ${DOCKER_STEPCA_INIT_PASSWORD}
     volumes:
       - step:/home/step
+    healthcheck:
+      test: ["CMD", "step", "ca", "health",
+             "--ca-url", "https://localhost:9000",
+             "--root", "/home/step/certs/root_ca.crt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     networks:
       step-ca:
         ipv4_address: ${DOCKER_CONTAINER_IP}
+
 volumes:
   step:
     name: ${DOCKER_VOLUME_NAME:-step-ca-data}
@@ -19,4 +32,3 @@ networks:
   step-ca:
     external: true
     name: ${DOCKER_NETWORK}
-      

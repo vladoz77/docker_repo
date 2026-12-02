@@ -1,56 +1,28 @@
-#! /bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
-set -a        
-source .env
-set +a
+cd "$(dirname "$0")"
 
-# Check if run from root user
-if [ "$EUID" -ne 0 ]; then  
-    echo "Please run as root"
-    exit 1
-fi
+[ -f .env ] || { echo "Please create the .env file"; exit 1; }
+set -a; source .env; set +a
 
-# Check if .env file exists
-if [ ! -f .env ]; then
-    echo "Please create the .env file with the required configuration"
-    exit 1
+: "${DOCKER_STEPCA_INIT_PASSWORD:?Set DOCKER_STEPCA_INIT_PASSWORD in .env}"
+
+docker network inspect "${DOCKER_NETWORK}" >/dev/null 2>&1 \
+  || { echo "Create docker network ${DOCKER_NETWORK} first"; exit 1; }
+
+if docker ps --format '{{.Names}}' | grep -qx "${DOCKER_CONTAINER_NAME}"; then
+  echo "Container ${DOCKER_CONTAINER_NAME} already running, skipping start"
 else
-    echo ".env file found"
+  docker compose up -d
 fi
 
-# Check if docker network exists
-if ! docker network inspect "${DOCKER_NETWORK}" >/dev/null 2>&1; then
-    echo "Please create the docker network ${DOCKER_NETWORK} for connect step-ca and traefik"
-    exit 1
-fi
-
-# Check if docker container running
-if docker ps --format '{{.Names}}' | grep -q "^${DOCKER_CONTAINER_NAME}$"; then
-    echo "Docker container ${DOCKER_CONTAINER_NAME} is already running"
-    exit 1
-else
-    echo "Starting docker container ${DOCKER_CONTAINER_NAME}..."
-    docker compose up -d
-fi
-
-# Wait for the container to be ready
-echo "Waiting for the container ${DOCKER_CONTAINER_NAME} to be ready..."
-until curl  http://${DOCKER_CONTAINER_IP}:9000/health >/dev/null 2>&1; do
-    sleep 5
+echo "Waiting for ${DOCKER_CONTAINER_NAME}..."
+for i in $(seq 1 30); do
+  curl -ksf "https://${DOCKER_CONTAINER_IP}:9000/health" >/dev/null && break
+  [ "$i" -eq 30 ] && { echo "CA did not become healthy"; docker compose logs --tail 30; exit 1; }
+  sleep 2
 done
-echo "Container ${DOCKER_CONTAINER_NAME} is ready."
 
-# Copy the root CA certificate to /tmp/root_ca.crt
-docker exec "${DOCKER_CONTAINER_NAME}" cat /home/step/certs/root_ca.crt > ${ROOT_CA_CERT_PATH}
-echo "Root CA certificate copied to ${ROOT_CA_CERT_PATH}"
-
-# Add the root CA certificate to the system's trusted certificates
-if [ -f "${ROOT_CA_CERT_PATH}" ]; then
-    echo "Adding root CA certificate to the system's trusted certificates..."
-    sudo install -D -m 0644 /tmp/root_ca.crt /etc/pki/ca-trust/source/anchors/root_ca.crt
-    sudo update-ca-trust
-    echo "Root CA certificate added to the system's trusted certificates"
-else
-    echo "Root CA certificate not found at ${ROOT_CA_CERT_PATH}"
-fi
-
+FP=$(docker exec "${DOCKER_CONTAINER_NAME}" step certificate fingerprint /home/step/certs/root_ca.crt)
+echo "CA is healthy"
+echo "Root fingerprint: ${FP}"
