@@ -69,6 +69,14 @@ DOCKER_VOLUME_NAME=step-ca-data
 ROOT_CA_CERT_PATH=/tmp/root_ca.crt
 ```
 
+Сгенерируйте случайный пароль для первичной инициализации:
+
+```bash
+openssl rand -hex 32
+```
+
+Скопируйте результат в `.env` вместо `replace-with-a-strong-password`. Команда выдаёт 32 случайных байта в шестнадцатеричном виде (64 символа).
+
 ### Параметры `.env`
 
 - `STEPCA_VERSION` — версия образа `smallstep/step-ca`;
