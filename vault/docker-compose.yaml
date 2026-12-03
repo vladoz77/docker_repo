@@ -1,21 +1,25 @@
 services:
   vault:
     container_name: vault
-    image: hashicorp/vault
-    restart: always
+    image: hashicorp/vault:2.2.2
+    restart: unless-stopped
     environment:
-      - VAULT_ADDR=http://0.0.0.0:8200
-      - VAULT_API_ADDR=http://0.0.0.0:8200
-      - VAULT_ADDRESS=http://0.0.0.0:8200
+      VAULT_ADDR: http://127.0.0.1:8200
+      VAULT_CACERT: /vault/tls/root_ca.crt
     volumes:
-      - ./vault.json:/vault/config/vault.json
+      - ./config/vault-config.hcl:/vault/config/vault.hcl:ro
+      - /opt/tls/vault:/vault/tls:ro
       - vault-data:/vault/file:rw
-      - ./vault/policies:/vault/policies
     ports:
-      - 8200:8200
+      - 10.10.0.254:8200:8200
     cap_add:
       - IPC_LOCK
-    command: vault server -config=/vault/config/vault.json
+    command: server
+    networks:
+      - vault-net
 volumes:
   vault-data:
   
+networks:
+  vault-net:
+    name: vault-net
