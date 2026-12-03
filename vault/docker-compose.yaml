@@ -4,7 +4,7 @@ services:
     image: hashicorp/vault:2.2.2
     restart: unless-stopped
     environment:
-      VAULT_ADDR: http://127.0.0.1:8200
+      VAULT_ADDR: https://127.0.0.1:8200
       VAULT_CACERT: /vault/tls/root_ca.crt
     volumes:
       - ./config/vault-config.hcl:/vault/config/vault.hcl:ro
@@ -19,6 +19,7 @@ services:
       - vault-net
 volumes:
   vault-data:
+    name: vault-data
   
 networks:
   vault-net:
